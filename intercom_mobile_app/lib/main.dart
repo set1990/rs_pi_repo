@@ -34,7 +34,6 @@ class IntercomApp extends StatelessWidget {
   }
 }
 
-// handshaking = HANDSHAKE wysłany, czekamy na CMD_ACCEPT:[PORT]
 enum AppState { waiting, handshaking, ringing, connected }
 
 class IntercomScreen extends StatefulWidget {
@@ -48,14 +47,9 @@ class _IntercomScreenState extends State<IntercomScreen>
     with WidgetsBindingObserver {
   AppState _currentState = AppState.waiting;
   String _lastSenderIp = '';
-
-  // Stan handshake'u raportowany przez serwis: none / waiting / approved
   String _handshakeState = 'none';
-  // true, gdy handshake zakończył się timeoutem (Connection rejected)
   bool _handshakeFailed = false;
-  // true, gdy to użytkownik w tej sesji okna nacisnął RUN
   bool _closeAfterApproval = false;
-
   bool _foreground = true;
   Timer? _stateTimer;
 
@@ -148,25 +142,19 @@ class _IntercomScreenState extends State<IntercomScreen>
 
   void _onServiceData(Object data) {
     if (data is! Map || !mounted) return;
-
-    // --- flaga błędu handshake'u ---
     final failed = data['failed'];
     if (failed is bool && failed != _handshakeFailed) {
       setState(() => _handshakeFailed = failed);
     }
 
-    // --- timeout: wróć z ekranu oczekiwania ---
     if (data['event'] == 'handshakeTimeout' &&
         _currentState == AppState.handshaking) {
       _closeAfterApproval = false;
       setState(() => _currentState = AppState.waiting);
     }
 
-    // --- stan handshake'u ---
     final hs = data['handshake'];
     if (hs is String) _applyHandshake(hs);
-
-    // --- dzwonek ---
     final event = data['event'];
     final ringing =
         event == 'ring' || (event == 'state' && data['ringing'] == true);
@@ -183,7 +171,6 @@ class _IntercomScreenState extends State<IntercomScreen>
     _handshakeState = hs;
 
     if (hs == 'waiting' && _currentState == AppState.waiting) {
-      // handshake poszedł wcześniej (np. okno otwarte ponownie z tła)
       setState(() => _currentState = AppState.handshaking);
     } else if (hs == 'approved' && _currentState == AppState.handshaking) {
       setState(() => _currentState = AppState.waiting);
@@ -238,7 +225,6 @@ class _IntercomScreenState extends State<IntercomScreen>
   Future<void> _onRunPressed() async {
     switch (_handshakeState) {
       case 'none':
-      // Serwis sam pilnuje, żeby HANDSHAKE poszedł tylko raz
         _handshakeFailed = false;
         _closeAfterApproval = true;
         _handshakeState = 'waiting';
@@ -246,7 +232,6 @@ class _IntercomScreenState extends State<IntercomScreen>
         setState(() => _currentState = AppState.handshaking);
         break;
       case 'waiting':
-      // już wysłany wcześniej - pokaż oczekiwanie, nie wysyłaj ponownie
         _closeAfterApproval = true;
         setState(() => _currentState = AppState.handshaking);
         break;
@@ -255,8 +240,6 @@ class _IntercomScreenState extends State<IntercomScreen>
     }
   }
 
-  /// EXIT: kasuje zapamiętany handshake (stan, port, IP serwera),
-  /// zatrzymuje serwis i kończy aplikację.
   Future<void> _onExitPressed() async {
     _closeAfterApproval = false;
     _handshakeFailed = false;
@@ -282,7 +265,6 @@ class _IntercomScreenState extends State<IntercomScreen>
     final handshaking = _currentState == AppState.handshaking;
     return WithForegroundTask(
       child: Scaffold(
-        // biały napis wymaga ciemnego tła
         backgroundColor: handshaking ? Colors.blueGrey.shade900 : null,
         appBar: AppBar(
           title: Text('Intercom Mobile (${_currentState.name.toUpperCase()})'),
