@@ -11,11 +11,6 @@
 
 std::atomic<bool> running(true);
 
-void signalHandler(int signum)
-{
-	running = false;
-}
-
 int main()
 {
 	int sig;
@@ -83,7 +78,7 @@ int main()
 		LOG_INFO("Finish connect");
 		return msg_out;});
 
-	std::signal(SIGINT,[](int){running = false;});
+	std::signal(SIGINT,[](int){running.store(false, std::memory_order_relaxed);});
 	sigwait(&set, &sig);
 	server.stop();
 	LOG_INFO("Finish APP Good Bay!");

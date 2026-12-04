@@ -46,6 +46,7 @@ class _IntercomScreenState extends State<IntercomScreen>
   AppState _currentState = AppState.waiting;
   String _lastSenderIp = '';
 
+  bool _handshakeSent = false;
   bool _foreground = true;
   Timer? _stateTimer;
 
@@ -151,11 +152,11 @@ class _IntercomScreenState extends State<IntercomScreen>
   }
 
 
-  void _sendUdpPacket(String message) {
+  void _sendUdpPacket(String message, {String? ip}) {
     _sendToService({
       'cmd': 'send',
       'message': message,
-      'ip': _lastSenderIp,
+      'ip': ip ?? _lastSenderIp,
     });
   }
 
@@ -194,7 +195,13 @@ class _IntercomScreenState extends State<IntercomScreen>
     }
   }
 
-  void _onRunPressed() => _closeWindow();
+  Future<void> _onRunPressed() async {
+    if (!_handshakeSent) {
+      _handshakeSent = true;
+      _sendUdpPacket('CMD_HANDSHAKE', ip: '192.168.1.26');
+    }
+    await _closeWindow();
+  }
 
   Future<void> _onExitPressed() async {
     try {

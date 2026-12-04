@@ -43,23 +43,18 @@ void IpcConnectorSerwer::run_msg_handler(std::function<msg_package(msg_package& 
 	    sockaddr_un client_addr{};
 	    socklen_t client_len = sizeof(client_addr);
 	    char buffer[BUFFER_SIZE]{};
-
-	    pollfd fds[2] = {
-	        { server_fd, POLLIN, 0 },
-	        { stop_fd,   POLLIN, 0 },
-	    };
-
+	    pollfd fds[2] = {{server_fd, POLLIN, 0}, {stop_fd, POLLIN, 0}};
 	    while(true)
 	    {
 	    	int r = poll(fds, 2, -1);
-	    	if (r < 0)
+	    	if(r < 0)
 	    	{
-	    		if (errno == EINTR) continue;
+	    		if(errno == EINTR) continue;
 	    		break;
 	    	}
-	    	if (fds[1].revents & POLLIN) break;
-	    	if (fds[0].revents & (POLLERR | POLLNVAL)) break;
-	    	if (!(fds[0].revents & POLLIN)) continue;
+	    	if(fds[1].revents & POLLIN) break;
+	    	if(fds[0].revents & (POLLERR | POLLNVAL)) break;
+	    	if(!(fds[0].revents & POLLIN)) continue;
 
 	    	LOG_DEBUG("Start receive");
 		    ssize_t bytes_read = recvfrom(server_fd, buffer, sizeof(buffer), 0, (struct sockaddr*)(&client_addr), &client_len); // @suppress("Invalid arguments")
@@ -91,20 +86,20 @@ void IpcConnectorSerwer::run_msg_handler(std::function<msg_package(msg_package& 
 		        buffer[0] = char(msg_out.type);
 		        std::memcpy(&buffer[1], msg_out.payload, PAYLOAD_SIZE); // @suppress("Invalid arguments")
 		        LOG_DEBUG("Check address");
-		         if(client_addr.sun_path[0] != '\0')
-		         {
-		        	 LOG_DEBUG("Check msg type" );
-		        	 if(msg_out.type == msg_type::CONNECT)
-		        	 {
-		        		 LOG_DEBUG("ADD client to cache");
-		        		 clients_map[msg_in.payload[0]].push_back(client_addr);
-		        	 }
-		        	 else
-		        	 {
-		        		 LOG_DEBUG("Send Back");
-		        		 sendto(server_fd, buffer, sizeof(buffer), 0, (struct sockaddr*)(&client_addr), client_len); // @suppress("Invalid arguments")
-		        	 }
-		         }
+		        if(client_addr.sun_path[0] != '\0')
+		        {
+		        	LOG_DEBUG("Check msg type" );
+		        	if(msg_out.type == msg_type::CONNECT)
+		        	{
+		        		LOG_DEBUG("ADD client to cache");
+		        		clients_map[msg_in.payload[0]].push_back(client_addr);
+		        	}
+		        	else
+		        	{
+		        		LOG_DEBUG("Send Back");
+		        		sendto(server_fd, buffer, sizeof(buffer), 0, (struct sockaddr*)(&client_addr), client_len); // @suppress("Invalid arguments")
+		        	}
+		        }
 		    }
 	    }
 	});

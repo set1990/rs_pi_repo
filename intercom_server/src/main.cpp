@@ -1,55 +1,51 @@
 #include <iostream>
 #include <cstdlib>
 #include <chrono>
+#include <csignal>
+#include <atomic>
 #include "async_logger.h"
+#include "outer_connect.h"
 #include "libipc.h"
 
- constexpr uint8_t RING = 6;
- constexpr uint8_t PIN_INPUT  = 25;
- constexpr uint8_t PIN_OTPUT0 = 12;
- constexpr uint8_t PIN_OTPUT1 = 23;
- constexpr uint8_t PIN_OTPUT2 = 24;
+std::atomic<bool> running{true};
 
 int main()
 {
-	char val;
-	std::cout<<"start"<<std::endl;
-	msg_package msg;
-	msg_package msg_out;
-	IpcConnectorClient client;
-	msg.type = msg_type::CONNECT;
-	msg.payload[NUMBER_RING] = RING;
-	msg.payload[NUMBER_PIN_INPUT] = PIN_INPUT;
-	msg.payload[NUMBER_PIN_OTPUT0] = PIN_OTPUT0;
-	msg.payload[NUMBER_PIN_OTPUT1] = PIN_OTPUT1;
-	msg.payload[NUMBER_PIN_OTPUT2] = PIN_OTPUT2;
-	std::cout<<"send"<<std::endl;
-	msg_out = client.send_msg(msg);
-	std::cout<<"received type:"<<static_cast<int>(msg_out.type)<<" number:"<<msg_out.payload[0]<<std::endl;
-	if(msg_out.type == msg_type::CALL_REQ)
+	std::cout << "stat11y" <<std::endl;
+	std::signal(SIGINT,[](int){running.store(false, std::memory_order_relaxed);});
+	AsyncLogger::instance().load_config_ini("logger_server.ini");
+	LOG_INFO("Start application");
+	std::vector<std::thread> clientThreads;
+	while(running)
 	{
-	   std::cout<<"Y accept or N decline: "<<std::endl;
-	   std::cin >> val;
-	   if(val=='Y')
-	   {
-		   std::cout<<"ok"<<std::endl;
-		   msg.type = msg_type::REQ_ACCEPT;
-		   msg_out = client.send_msg(msg);
-		   do
-		   {
-			   std::cout<<"Y open or N end call: "<<std::endl;
-			   std::cin >> val;
-			   if(val=='Y') msg.type = msg_type::ACTION;
-			   if(val=='N') msg.type = msg_type::CALL_END;
-			   msg_out = client.send_msg(msg);
-		   }
-		   while(msg.type !=msg_type::CALL_END);
-
-	   }
-	   else
-	   {
-		   msg.type == msg_type::REQ_REJECT;
-		   msg_out = client.send_msg(msg);
-	   }
+		OuterConnect client = OuterConnect::waitForConnectionRequest(8889);
+		if(!client.check_socket()) break;
+		clientThreads.emplace_back([conn = std::move(client)]() mutable {
+			while(true)
+			{
+				char val;
+				std::cout<<"call start?: "<<std::endl;
+				std::cin >> val;
+				conn.sendData(OuterConnect::RING_START);
+				std::string msg = conn.receiveData();
+				if(msg == OuterConnect::ACCEPT)
+				{
+					std::cout<<"open?: "<<std::endl;
+					std::cin >> val;
+					conn.sendData(OuterConnect::OPEN);
+					std::cout<<"end?: "<<std::endl;
+					std::cin >> val;
+					conn.sendData(OuterConnect::END);
+				}
+			}
+	    });
 	}
+
+	for(auto& t : clientThreads)
+	{
+		if(t.joinable()) t.join();
+	}
+
+	LOG_INFO("Finish APP Good Bay!");
+    return 0;
 }
