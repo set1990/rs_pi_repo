@@ -81,10 +81,11 @@ int OuterConnect::EndPiont::acceptClient()
 	if(r < 0) return -1;
 	if(fds[1].revents & POLLIN) return -1;
 	if(fds[0].revents & (POLLERR | POLLNVAL))  return -1;
+	std::cout<<"receved"<<std::endl;
 	ssize_t n = recvfrom(server_fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&client_addr_temp), &client_len); // @suppress("Invalid arguments")
     if(n <= 0) return -1;
     buf[n] = '\0';
-    if(cmd_connect == std::string(buf, static_cast<std::size_t>(n))) // @suppress("Symbol is not resolved")
+    if(HANDSHAKE == std::string(buf, static_cast<std::size_t>(n))) // @suppress("Symbol is not resolved")
     {
     	client_num++;
     	std::string ret = std::to_string(port_base + client_num);

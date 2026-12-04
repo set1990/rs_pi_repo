@@ -40,7 +40,6 @@ private:
 	    int client_num = 0;
 	    int port_base = 0;
 	    sockaddr_in client_addr_temp{};
-	    std::string cmd_connect = HANDSHAKE;
 
 	public:
 	    explicit EndPiont(uint16_t port);

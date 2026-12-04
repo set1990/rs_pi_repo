@@ -9,6 +9,8 @@ import 'udp_task_handler.dart';
 
 const MethodChannel _native = MethodChannel('intercom/native');
 
+const String kServerIp = '192.168.1.26';
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterForegroundTask.initCommunicationPort();
@@ -32,7 +34,8 @@ class IntercomApp extends StatelessWidget {
   }
 }
 
-enum AppState { waiting, ringing, connected }
+// handshaking = HANDSHAKE wysłany, czekamy na CMD_ACCEPT:[PORT]
+enum AppState { waiting, handshaking, ringing, connected }
 
 class IntercomScreen extends StatefulWidget {
   const IntercomScreen({super.key});
@@ -46,7 +49,13 @@ class _IntercomScreenState extends State<IntercomScreen>
   AppState _currentState = AppState.waiting;
   String _lastSenderIp = '';
 
-  bool _handshakeSent = false;
+  // Stan handshake'u raportowany przez serwis: none / waiting / approved
+  String _handshakeState = 'none';
+  // true, gdy handshake zakończył się timeoutem (Connection rejected)
+  bool _handshakeFailed = false;
+  // true, gdy to użytkownik w tej sesji okna nacisnął RUN
+  bool _closeAfterApproval = false;
+
   bool _foreground = true;
   Timer? _stateTimer;
 
@@ -58,7 +67,9 @@ class _IntercomScreenState extends State<IntercomScreen>
 
     _requestState();
     _stateTimer = Timer.periodic(const Duration(milliseconds: 700), (_) {
-      if (_foreground && _currentState == AppState.waiting) {
+      if (_foreground &&
+          (_currentState == AppState.waiting ||
+              _currentState == AppState.handshaking)) {
         _requestState();
       }
     });
@@ -79,7 +90,6 @@ class _IntercomScreenState extends State<IntercomScreen>
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) _requestState();
   }
-
 
   Future<void> _startService() async {
     if (!Platform.isAndroid) return;
@@ -137,13 +147,31 @@ class _IntercomScreenState extends State<IntercomScreen>
   void _requestState() => _sendToService({'cmd': 'getState'});
 
   void _onServiceData(Object data) {
-    if (data is! Map) return;
+    if (data is! Map || !mounted) return;
 
+    // --- flaga błędu handshake'u ---
+    final failed = data['failed'];
+    if (failed is bool && failed != _handshakeFailed) {
+      setState(() => _handshakeFailed = failed);
+    }
+
+    // --- timeout: wróć z ekranu oczekiwania ---
+    if (data['event'] == 'handshakeTimeout' &&
+        _currentState == AppState.handshaking) {
+      _closeAfterApproval = false;
+      setState(() => _currentState = AppState.waiting);
+    }
+
+    // --- stan handshake'u ---
+    final hs = data['handshake'];
+    if (hs is String) _applyHandshake(hs);
+
+    // --- dzwonek ---
     final event = data['event'];
     final ringing =
         event == 'ring' || (event == 'state' && data['ringing'] == true);
 
-    if (ringing && _currentState == AppState.waiting && mounted) {
+    if (ringing && _currentState == AppState.waiting) {
       setState(() {
         _currentState = AppState.ringing;
         _lastSenderIp = (data['ip'] as String?) ?? '';
@@ -151,6 +179,20 @@ class _IntercomScreenState extends State<IntercomScreen>
     }
   }
 
+  void _applyHandshake(String hs) {
+    _handshakeState = hs;
+
+    if (hs == 'waiting' && _currentState == AppState.waiting) {
+      // handshake poszedł wcześniej (np. okno otwarte ponownie z tła)
+      setState(() => _currentState = AppState.handshaking);
+    } else if (hs == 'approved' && _currentState == AppState.handshaking) {
+      setState(() => _currentState = AppState.waiting);
+      if (_closeAfterApproval) {
+        _closeAfterApproval = false;
+        _closeWindow();
+      }
+    }
+  }
 
   void _sendUdpPacket(String message, {String? ip}) {
     _sendToService({
@@ -159,7 +201,6 @@ class _IntercomScreenState extends State<IntercomScreen>
       'ip': ip ?? _lastSenderIp,
     });
   }
-
 
   void _onAcceptPressed() {
     _sendUdpPacket('CMD_ACCEPT');
@@ -185,7 +226,6 @@ class _IntercomScreenState extends State<IntercomScreen>
     _closeWindow();
   }
 
-
   Future<void> _closeWindow() async {
     await Future.delayed(const Duration(milliseconds: 400));
     try {
@@ -196,14 +236,37 @@ class _IntercomScreenState extends State<IntercomScreen>
   }
 
   Future<void> _onRunPressed() async {
-    if (!_handshakeSent) {
-      _handshakeSent = true;
-      _sendUdpPacket('CMD_HANDSHAKE', ip: '192.168.1.26');
+    switch (_handshakeState) {
+      case 'none':
+      // Serwis sam pilnuje, żeby HANDSHAKE poszedł tylko raz
+        _handshakeFailed = false;
+        _closeAfterApproval = true;
+        _handshakeState = 'waiting';
+        _sendToService({'cmd': 'handshake', 'ip': kServerIp});
+        setState(() => _currentState = AppState.handshaking);
+        break;
+      case 'waiting':
+      // już wysłany wcześniej - pokaż oczekiwanie, nie wysyłaj ponownie
+        _closeAfterApproval = true;
+        setState(() => _currentState = AppState.handshaking);
+        break;
+      default: // approved
+        await _closeWindow();
     }
-    await _closeWindow();
   }
 
+  /// EXIT: kasuje zapamiętany handshake (stan, port, IP serwera),
+  /// zatrzymuje serwis i kończy aplikację.
   Future<void> _onExitPressed() async {
+    _closeAfterApproval = false;
+    _handshakeFailed = false;
+    _handshakeState = 'none';
+
+    try {
+      await FlutterForegroundTask.removeData(key: kPrefHandshake);
+      await FlutterForegroundTask.removeData(key: kPrefPort);
+      await FlutterForegroundTask.removeData(key: kPrefServerIp);
+    } catch (_) {}
     try {
       await FlutterForegroundTask.stopService();
     } catch (_) {}
@@ -214,11 +277,13 @@ class _IntercomScreenState extends State<IntercomScreen>
     }
   }
 
-
   @override
   Widget build(BuildContext context) {
+    final handshaking = _currentState == AppState.handshaking;
     return WithForegroundTask(
       child: Scaffold(
+        // biały napis wymaga ciemnego tła
+        backgroundColor: handshaking ? Colors.blueGrey.shade900 : null,
         appBar: AppBar(
           title: Text('Intercom Mobile (${_currentState.name.toUpperCase()})'),
           backgroundColor: Theme.of(context).colorScheme.inversePrimary,
@@ -270,6 +335,18 @@ class _IntercomScreenState extends State<IntercomScreen>
               style: TextStyle(fontSize: 18),
               textAlign: TextAlign.center,
             ),
+            if (_handshakeFailed && _handshakeState == 'none') ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Connection rejected',
+                style: TextStyle(
+                  fontSize: 18,
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
             const SizedBox(height: 40),
             _wideButton(
               onPressed: _onRunPressed,
@@ -278,6 +355,34 @@ class _IntercomScreenState extends State<IntercomScreen>
               color: Colors.green,
             ),
             const SizedBox(height: 12),
+            _wideButton(
+              onPressed: _onExitPressed,
+              icon: Icons.power_settings_new,
+              label: 'EXIT',
+              color: Colors.red,
+            ),
+          ],
+        );
+
+      case AppState.handshaking:
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 64,
+              height: 64,
+              child: CircularProgressIndicator(
+                strokeWidth: 5,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 28),
+            const Text(
+              'Waiting for approval',
+              style: TextStyle(fontSize: 20, color: Colors.white),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 40),
             _wideButton(
               onPressed: _onExitPressed,
               icon: Icons.power_settings_new,
