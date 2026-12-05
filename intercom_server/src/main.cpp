@@ -11,17 +11,16 @@ std::atomic<bool> running{true};
 
 int main()
 {
-	std::cout << "stat11y" <<std::endl;
-	std::signal(SIGINT,[](int){running.store(false, std::memory_order_relaxed);});
+	std::signal(SIGINT,[](int){running.store(false, std::memory_order_relaxed); OuterConnect::requestStop();});
 	AsyncLogger::instance().load_config_ini("logger_server.ini");
 	LOG_INFO("Start application");
 	std::vector<std::thread> clientThreads;
 	while(running)
 	{
 		OuterConnect client = OuterConnect::waitForConnectionRequest(8889);
-		if(!client.check_socket()) break;
+		if(!client.check_socket()) continue;
 		clientThreads.emplace_back([conn = std::move(client)]() mutable {
-			while(true)
+			while(running)
 			{
 				char val;
 				std::cout<<"call start?: "<<std::endl;
