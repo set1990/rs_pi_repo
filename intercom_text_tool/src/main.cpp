@@ -26,6 +26,8 @@ int main()
 	std::cout<<"send"<<std::endl;
 	msg_out = client.send_msg(msg);
 	std::cout<<"received type:"<<static_cast<int>(msg_out.type)<<" number:"<<msg_out.payload[0]<<std::endl;
+	msg_out = client.wait_for_msg();
+	std::cout<<"received type:"<<static_cast<int>(msg_out.type)<<" number:"<<msg_out.payload[0]<<std::endl;
 	if(msg_out.type == msg_type::CALL_REQ)
 	{
 	   std::cout<<"Y accept or N decline: "<<std::endl;

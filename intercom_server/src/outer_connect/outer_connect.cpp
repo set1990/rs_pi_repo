@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <sys/eventfd.h>
+#include "async_logger.h"
 #include "outer_connect.h"
 
 
@@ -29,6 +30,7 @@ OuterConnect::EndPiont::EndPiont(uint16_t port)
         server_fd = -1;
         return;
     }
+    LOG_INFO("End Point Created");
 }
 
 
@@ -74,11 +76,13 @@ int OuterConnect::EndPiont::acceptClient()
 	if(r < 0) return -1;
 	if(fds[1].revents & POLLIN) return -1;
 	if(fds[0].revents & (POLLERR | POLLNVAL))  return -1;
+	LOG_INFO("Wait for Handshake");
 	ssize_t n = recvfrom(server_fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&client_addr_temp), &client_len); // @suppress("Invalid arguments")
     if(n <= 0) return -1;
     buf[n] = '\0';
     if(HANDSHAKE == std::string(buf, static_cast<std::size_t>(n))) // @suppress("Symbol is not resolved")
     {
+    	LOG_INFO("Handshake accepted");
     	client_num++;
     	std::string ret = ACCEPT;
     	ret += ":" + std::to_string(port_base + client_num);
@@ -136,9 +140,11 @@ OuterConnect& OuterConnect::operator=(OuterConnect&& other) noexcept
 
 OuterConnect OuterConnect::waitForConnectionRequest(uint16_t port)
 {
+	LOG_INFO("Start of listening");
     static EndPiont listener(port);
     if(listener.server_fd < 0) return OuterConnect(-1, listener.client_addr_temp, listener.stop_fd);
     int client_port = listener.acceptClient();
+    LOG_INFO("Client accepted");
     return OuterConnect(client_port, listener.client_addr_temp, listener.stop_fd);
 }
 

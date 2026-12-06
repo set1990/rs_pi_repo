@@ -54,7 +54,7 @@ int main()
 						LOG_INFO("Wait for open or end");
 						msg = server.wait_for_answer(controller->get_expects());
 						if(msg.type == msg_type::ACTION) controller->open_door();
-					}while(msg.type == msg_type::CALL_END);
+					}while(msg.type != msg_type::CALL_END);
 					LOG_INFO("Finish call");
 					controller->end_call();
 				}

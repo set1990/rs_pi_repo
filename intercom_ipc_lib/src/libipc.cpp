@@ -94,11 +94,8 @@ void IpcConnectorSerwer::run_msg_handler(std::function<msg_package(msg_package& 
 		        		LOG_DEBUG("ADD client to cache");
 		        		clients_map[msg_in.payload[0]].push_back(client_addr);
 		        	}
-		        	else
-		        	{
-		        		LOG_DEBUG("Send Back");
-		        		sendto(server_fd, buffer, sizeof(buffer), 0, (struct sockaddr*)(&client_addr), client_len); // @suppress("Invalid arguments")
-		        	}
+		        	LOG_DEBUG("Send Back");
+		        	sendto(server_fd, buffer, sizeof(buffer), 0, (struct sockaddr*)(&client_addr), client_len); // @suppress("Invalid arguments")
 		        }
 		    }
 	    }
@@ -155,6 +152,8 @@ IpcConnectorClient::IpcConnectorClient()
 {
     client_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (client_fd == -1) error = true;
+    stop_fd = eventfd(0, EFD_CLOEXEC);
+    if (stop_fd == -1) error = true;
     client_path = "/tmp/intercom_dgram_client_" + std::to_string(getpid()) + ".sock";
     unlink(client_path.c_str());
     sockaddr_un client_addr{};
@@ -175,11 +174,20 @@ msg_package IpcConnectorClient::send_msg(msg_package& msg_out)
 {
 	msg_package msg_back;
 	msg_back.type = msg_type::EMPTY;
+	pollfd fds[2] = {{client_fd, POLLIN, 0}, {stop_fd, POLLIN, 0}};
 	char buffer[BUFFER_SIZE]{};
 	buffer[0] = char(msg_out.type);
 	std::memcpy(&buffer[1], msg_out.payload, PAYLOAD_SIZE); // @suppress("Invalid arguments")
     sendto(client_fd, buffer, PAYLOAD_SIZE+1, 0, (struct sockaddr*)(&server_addr), sizeof(server_addr)); // @suppress("Invalid arguments")
     std::memset(buffer, 0, sizeof(buffer)); // @suppress("Invalid arguments")
+	int r = poll(fds, 2, -1);
+	if(r < 0)
+	{
+		if(errno == EINTR) return msg_back;
+	}
+	if(fds[1].revents & POLLIN) return msg_back;
+	if(fds[0].revents & (POLLERR | POLLNVAL)) return msg_back;
+	if(!(fds[0].revents & POLLIN)) return msg_back;
     ssize_t bytes_read = recvfrom(client_fd, buffer, sizeof(buffer) - 1, 0, nullptr, nullptr); // @suppress("Invalid arguments")
 
     if (bytes_read > 0)
@@ -195,6 +203,15 @@ msg_package IpcConnectorClient::wait_for_msg()
 	msg_package msg_back;
 	msg_back.type = msg_type::EMPTY;
 	char buffer[BUFFER_SIZE]{};
+	pollfd fds[2] = {{client_fd, POLLIN, 0}, {stop_fd, POLLIN, 0}};
+	int r = poll(fds, 2, -1);
+	if(r < 0)
+	{
+		if(errno == EINTR) return msg_back;
+	}
+	if(fds[1].revents & POLLIN) return msg_back;
+	if(fds[0].revents & (POLLERR | POLLNVAL)) return msg_back;
+	if(!(fds[0].revents & POLLIN)) return msg_back;
 	ssize_t bytes_read = recvfrom(client_fd, buffer, sizeof(buffer) - 1, 0, nullptr, nullptr); // @suppress("Invalid arguments")
 
     if (bytes_read > 0)
@@ -205,3 +222,11 @@ msg_package IpcConnectorClient::wait_for_msg()
 	return msg_back;
 }
 
+void IpcConnectorClient::clients_stop()
+{
+    int fd = stop_fd.load();
+    if(fd < 0) return;
+    uint64_t one = 1;
+    ssize_t r = write(fd, &one, sizeof(one)); // @suppress("Invalid arguments")
+    (void)r;
+}

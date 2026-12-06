@@ -65,6 +65,7 @@ class IpcConnectorClient
 public:
 	IpcConnectorClient();
 	~IpcConnectorClient();
+	static void clients_stop();
 	msg_package send_msg(msg_package&);
 	msg_package wait_for_msg();
 private:
@@ -72,6 +73,7 @@ private:
 	bool error = false;
 	std::string client_path;
 	sockaddr_un server_addr{};
+	static inline std::atomic<int> stop_fd{-1};
 };
 
 
